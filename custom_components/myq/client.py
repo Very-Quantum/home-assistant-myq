@@ -15,6 +15,7 @@ from .const import (
     ACCOUNTS_BASE_URL,
     APP_VERSION,
     BRAND_ID,
+    DEVICES_ACTION_BASE_URL,
     DEVICES_BASE_URL,
     GARAGE_DEVICES_BASE_URL,
     LIGHT_DEVICES_BASE_URL,
@@ -29,6 +30,7 @@ from .exceptions import (
     MyQApiError,
     MyQAuthenticationError,
     MyQForbiddenError,
+    MyQRateLimitError,
     MyQUnsupportedDeviceError,
 )
 from .keypad_state import KeypadPower
@@ -342,6 +344,22 @@ class MyQClient:
         )
 
     async def _async_command(self, door: GarageDoor, command: str) -> None:
+        try:
+            await self._async_request(
+                "PUT",
+                _device_action_url(door),
+                json_body={
+                    "action": command,
+                    "trigger": "myq_an",
+                    "device_family": "garagedoor",
+                },
+                allow_redirects=False,
+            )
+            return
+        except MyQRateLimitError:
+            raise
+        except MyQApiError:
+            _LOGGER.debug("v1 device action failed; falling back to v6.0 door endpoint")
         await self._async_request("PUT", _opener_url(door, command))
 
     async def _async_request_json(
@@ -429,6 +447,13 @@ def _raise_api_error(status: int, body: bytes) -> Never:
     if status == 403:
         raise MyQForbiddenError("MyQ returned HTTP 403")
     raise MyQApiError(f"MyQ returned HTTP {status}")
+
+
+def _device_action_url(door: GarageDoor) -> str:
+    return (
+        f"{DEVICES_ACTION_BASE_URL}/api/v1/accounts/{quote(door.account_id, safe='')}/"
+        f"devices/{quote(door.serial_number, safe='')}"
+    )
 
 
 def _opener_url(door: GarageDoor, path: str) -> str:

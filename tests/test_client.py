@@ -7,7 +7,11 @@ import pytest
 from aiohttp import ClientSession
 
 from custom_components.myq.client import MyQClient
-from custom_components.myq.exceptions import MyQApiError, MyQAuthenticationError
+from custom_components.myq.exceptions import (
+    MyQApiError,
+    MyQAuthenticationError,
+    MyQRateLimitError,
+)
 from custom_components.myq.models import GarageDoor, MyQCamera
 from custom_components.myq.oauth import MyQAuth
 
@@ -149,7 +153,7 @@ async def test_camera_image_uses_tend_snapshot_endpoint() -> None:
     ]
 
 
-async def test_commands_use_put_endpoints() -> None:
+async def test_commands_use_v1_device_action_endpoint() -> None:
     session = FakeSession(
         request_responses=[
             FakeResponse("", status=204),
@@ -164,18 +168,66 @@ async def test_commands_use_put_endpoints() -> None:
     await client.async_open_door(door)
     await client.async_close_door(door)
 
+    assert [(call.method, call.url, call.kwargs["json"]) for call in session.calls] == [
+        (
+            "PUT",
+            "https://devices-action.myq-cloud.com/api/v1/accounts/account-1/devices/door-1",
+            {"action": "open", "trigger": "myq_an", "device_family": "garagedoor"},
+        ),
+        (
+            "PUT",
+            "https://devices-action.myq-cloud.com/api/v1/accounts/account-1/devices/door-1",
+            {"action": "close", "trigger": "myq_an", "device_family": "garagedoor"},
+        ),
+    ]
+
+
+async def test_commands_fall_back_to_v6_when_v1_rejects() -> None:
+    session = FakeSession(
+        request_responses=[
+            FakeResponse("", status=404),
+            FakeResponse("", status=204),
+        ]
+    )
+    auth = MagicMock(spec=MyQAuth)
+    auth.async_access_token = AsyncMock(return_value="access")
+    client = MyQClient(cast(ClientSession, session), auth)
+    door = GarageDoor("account-1", "door-1", "Garage", None, "closed", True)
+
+    await client.async_open_door(door)
+
     assert [(call.method, call.url) for call in session.calls] == [
+        ("PUT", "https://devices-action.myq-cloud.com/api/v1/accounts/account-1/devices/door-1"),
         (
             "PUT",
             "https://account-devices-gdo.myq-cloud.com/api/v6.0/"
             "accounts/account-1/door_openers/door-1/open",
         ),
-        (
-            "PUT",
-            "https://account-devices-gdo.myq-cloud.com/api/v6.0/"
-            "accounts/account-1/door_openers/door-1/close",
-        ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("status", "exception"),
+    [
+        (401, MyQAuthenticationError),
+        (403, MyQAuthenticationError),
+        (429, MyQRateLimitError),
+    ],
+)
+async def test_commands_do_not_fall_back_on_auth_or_rate_limit(
+    status: int,
+    exception: type[Exception],
+) -> None:
+    session = FakeSession(request_responses=[FakeResponse("", status=status)])
+    auth = MagicMock(spec=MyQAuth)
+    auth.async_access_token = AsyncMock(return_value="access")
+    client = MyQClient(cast(ClientSession, session), auth)
+    door = GarageDoor("account-1", "door-1", "Garage", None, "closed", True)
+
+    with pytest.raises(exception):
+        await client.async_open_door(door)
+
+    assert len(session.calls) == 1
 
 
 @pytest.mark.parametrize(
