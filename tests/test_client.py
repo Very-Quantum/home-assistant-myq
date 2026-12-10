@@ -7,6 +7,7 @@ import pytest
 from aiohttp import ClientSession
 
 from custom_components.myq.client import MyQClient
+from custom_components.myq.const import APP_VERSION, android_device_profile, android_user_agent
 from custom_components.myq.exceptions import MyQApiError, MyQAuthenticationError
 from custom_components.myq.models import GarageDoor, MyQCamera
 from custom_components.myq.oauth import MyQAuth
@@ -301,3 +302,41 @@ async def test_camera_alias_rejects_missing_or_wrong_identity(payload: dict[str,
 
     with pytest.raises(MyQApiError):
         await client.async_get_camera_alias(CAMERA)
+
+
+async def test_client_uses_configured_android_profile_for_headers_and_push() -> None:
+    profile = android_device_profile("entry-1")
+    assert profile == android_device_profile("entry-1")
+    assert "Home Assistant" not in profile[0]
+    assert "sdk_gphone" not in profile[0]
+
+    session = FakeSession(
+        request_responses=[
+            FakeResponse("", status=204),
+            FakeResponse(
+                "",
+                body=json.dumps(
+                    {"id": CAMERA.tend_device_id, "alias": "account:00:00:5e:00:53:01"}
+                ),
+            ),
+        ]
+    )
+    auth = MagicMock(spec=MyQAuth)
+    auth.async_access_token = AsyncMock(return_value="access")
+    client = MyQClient(cast(ClientSession, session), auth, device_profile=profile)
+
+    await client.async_register_push("receiver-1", "fcm-token")
+    await client.async_get_camera_alias(CAMERA)
+
+    expected_ua = android_user_agent(profile)
+    assert session.calls[0].kwargs["headers"]["User-Agent"] == expected_ua
+    assert session.calls[0].kwargs["headers"]["App-Version"] == APP_VERSION
+    assert session.calls[0].kwargs["json"] == {
+        "platform": "Android",
+        "product": "myq-android",
+        "model": profile[0],
+        "os_version": profile[1],
+        "app_version": APP_VERSION,
+        "push_notification_token": "fcm-token",
+    }
+    assert session.calls[1].kwargs["headers"]["User-Agent"] == expected_ua

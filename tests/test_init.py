@@ -62,8 +62,11 @@ async def test_setup_creates_cover_and_persists_refreshed_tokens(
         _session: object,
         _tokens: OAuthTokens,
         listener: Callable[[OAuthTokens], None],
+        *,
+        user_agent: str,
     ) -> MagicMock:
         nonlocal token_listener
+        assert "Home Assistant" not in user_agent
         token_listener = listener
         return MagicMock()
 

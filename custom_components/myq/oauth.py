@@ -44,10 +44,13 @@ class MyQAuth:
         session: ClientSession,
         tokens: OAuthTokens,
         token_listener: TokenListener,
+        *,
+        user_agent: str = USER_AGENT,
     ) -> None:
         self._session = session
         self._tokens = tokens
         self._token_listener = token_listener
+        self._user_agent = user_agent
         self._refresh_lock = asyncio.Lock()
         self._request_cooldown = RequestCooldown()
 
@@ -73,7 +76,7 @@ class MyQAuth:
                 "grant_type": "refresh_token",
                 "refresh_token": self._tokens.refresh_token,
             },
-            headers=_token_headers(),
+            headers=_token_headers(self._user_agent),
         )
         tokens = _oauth_tokens(payload, self._tokens.refresh_token)
         self._tokens = tokens
@@ -200,11 +203,11 @@ def create_authorization_url() -> tuple[str, str]:
     return f"{IDENTITY_BASE_URL}/connect/authorize?{query}", verifier
 
 
-def _token_headers() -> dict[str, str]:
+def _token_headers(user_agent: str = USER_AGENT) -> dict[str, str]:
     return {
         "Accept": "application/json",
         "App-Version": APP_VERSION,
         "BrandId": BRAND_ID,
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": USER_AGENT,
+        "User-Agent": user_agent,
     }

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from hashlib import sha256
 from typing import Final
 
 DOMAIN: Final = "myq"
@@ -28,8 +29,33 @@ TEND_LOCALE: Final = "en-US"
 OAUTH_CLIENT_ID: Final = "ANDROID_CGI_MYQ"
 OAUTH_REDIRECT_URI: Final = "com.myqops://android"
 OAUTH_SCOPE: Final = "MyQ_Residential offline_access"
-APP_VERSION: Final = "5.243.1.73243"
-USER_AGENT: Final = "sdk_gphone_x86/Android 11"
+APP_VERSION: Final = "5.326.0.1132654"
+ANDROID_DEVICE_PROFILES: Final[tuple[tuple[str, str], ...]] = (
+    ("Pixel 8", "14"),
+    ("Pixel 9", "15"),
+    ("Pixel 7", "14"),
+    ("Pixel 8a", "14"),
+    ("SM-S921U", "14"),
+    ("SM-S911U", "14"),
+    ("SM-A546U", "14"),
+    ("CPH2583", "14"),
+    ("moto g power 5G - 2024", "14"),
+)
+USER_AGENT: Final = f"{ANDROID_DEVICE_PROFILES[0][0]}/Android {ANDROID_DEVICE_PROFILES[0][1]}"
+
+
+def android_device_profile(seed: str) -> tuple[str, str]:
+    """Select a stable Android device model and OS version for one entry."""
+    index = int.from_bytes(sha256(seed.encode("utf-8")).digest()[:4], "big")
+    return ANDROID_DEVICE_PROFILES[index % len(ANDROID_DEVICE_PROFILES)]
+
+
+def android_user_agent(device_profile: tuple[str, str]) -> str:
+    """Format the Android User-Agent header for a device model and OS version."""
+    model, os_version = device_profile
+    return f"{model}/Android {os_version}"
+
+
 BROWSER_USER_AGENT: Final = (
     "Mozilla/5.0 (Linux; Android 10; K) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "

@@ -43,6 +43,26 @@ async def test_expired_access_token_refreshes_once_for_concurrent_callers() -> N
     assert persisted[0].refresh_token == "new-refresh"
 
 
+async def test_refresh_uses_configured_user_agent() -> None:
+    session = FakeSession(
+        post_responses=[
+            FakeResponse(
+                "",
+                body='{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}',
+            )
+        ]
+    )
+    auth = MyQAuth(
+        cast(ClientSession, session),
+        OAuthTokens("expired", "old-refresh", 0),
+        MagicMock(),
+        user_agent="Pixel 9/Android 15",
+    )
+
+    assert await auth.async_access_token() == "new-access"
+    assert session.calls[0].kwargs["headers"]["User-Agent"] == "Pixel 9/Android 15"
+
+
 async def test_unexpired_access_token_does_not_refresh() -> None:
     session = FakeSession()
     listener = MagicMock()

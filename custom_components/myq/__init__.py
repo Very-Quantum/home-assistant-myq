@@ -10,7 +10,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .client import MyQClient
-from .const import CONF_TOKENS, DOMAIN
+from .const import CONF_TOKENS, DOMAIN, android_device_profile, android_user_agent
 from .coordinator import MyQDataUpdateCoordinator
 from .exceptions import MyQApiError, MyQAuthenticationError
 from .keypad_preview import KeypadPreview
@@ -58,12 +58,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyQConfigEntry) -> bool:
 
     try:
         token_data = cast(Mapping[str, object], data[CONF_TOKENS])
+        profile = android_device_profile(entry.entry_id)
         auth = MyQAuth(
             session,
             tokens_from_data(token_data),
             async_store_tokens,
+            user_agent=android_user_agent(profile),
         )
-        client = MyQClient(session, auth)
+        client = MyQClient(session, auth, device_profile=profile)
         coordinator = MyQDataUpdateCoordinator(hass, entry, client)
         await coordinator.async_config_entry_first_refresh()
         await coordinator.keypad_diagnostics.async_load()

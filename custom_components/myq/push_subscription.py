@@ -14,7 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .client import MyQClient
-from .const import CONF_TOKENS, DOMAIN
+from .const import CONF_TOKENS, DOMAIN, android_device_profile, android_user_agent
 from .exceptions import MyQError, MyQRateLimitError
 from .models import OAuthTokens
 from .oauth import MyQAuth
@@ -140,7 +140,17 @@ async def async_remove_push_subscription(hass: HomeAssistant, entry: MyQConfigEn
     session = async_get_clientsession(hass)
     if registration["token"]:
         token_data = cast(Mapping[str, object], entry.data[CONF_TOKENS])
-        client = MyQClient(session, MyQAuth(session, tokens_from_data(token_data), _ignore_tokens))
+        profile = android_device_profile(entry.entry_id)
+        client = MyQClient(
+            session,
+            MyQAuth(
+                session,
+                tokens_from_data(token_data),
+                _ignore_tokens,
+                user_agent=android_user_agent(profile),
+            ),
+            device_profile=profile,
+        )
         try:
             async with asyncio.timeout(_CONNECTION_TIMEOUT):
                 await client.async_unregister_push(registration["receiver_id"])

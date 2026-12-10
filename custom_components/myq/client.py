@@ -13,6 +13,7 @@ from aiohttp import ClientSession
 from .const import (
     ACCOUNT_DISCOVERY_INTERVAL,
     ACCOUNTS_BASE_URL,
+    ANDROID_DEVICE_PROFILES,
     APP_VERSION,
     BRAND_ID,
     DEVICES_BASE_URL,
@@ -23,6 +24,7 @@ from .const import (
     TEND_LOCALE,
     TEND_PARTNER_ID,
     USER_AGENT,
+    android_user_agent,
 )
 from .discovery import parse_garage_door, parse_light
 from .exceptions import (
@@ -47,9 +49,17 @@ _LOGGER = logging.getLogger(__name__)
 class MyQClient:
     """Access account devices and camera metadata with shared OAuth and cooldowns."""
 
-    def __init__(self, session: ClientSession, auth: MyQAuth) -> None:
+    def __init__(
+        self,
+        session: ClientSession,
+        auth: MyQAuth,
+        *,
+        device_profile: tuple[str, str] = ANDROID_DEVICE_PROFILES[0],
+    ) -> None:
         self._session = session
         self._auth = auth
+        self._device_model, self._device_os_version = device_profile
+        self._user_agent = android_user_agent(device_profile)
         self._accounts: tuple[MyQAccount, ...] | None = None
         self._accounts_updated_at = 0.0
         self._accounts_lock = asyncio.Lock()
@@ -68,7 +78,7 @@ class MyQClient:
             return await self._async_request(
                 method,
                 url,
-                _metadata_headers,
+                self._metadata_headers,
                 json_body=body,
                 allow_redirects=False,
                 max_body_bytes=1_024_000,
@@ -147,8 +157,8 @@ class MyQClient:
             json_body={
                 "platform": "Android",
                 "product": "myq-android",
-                "model": "Home Assistant",
-                "os_version": "11",
+                "model": self._device_model,
+                "os_version": self._device_os_version,
                 "app_version": APP_VERSION,
                 "push_notification_token": token,
             },
@@ -200,7 +210,7 @@ class MyQClient:
                 await self._async_request(
                     "PUT",
                     f"{TEND_API_BASE_URL}/devices/{camera.tend_device_id}/settings",
-                    _metadata_headers,
+                    self._metadata_headers,
                     json_body=update,
                     allow_redirects=False,
                     max_body_bytes=1_024_000,
@@ -223,7 +233,7 @@ class MyQClient:
         payload = await self._async_request_json(
             "GET",
             f"{TEND_API_BASE_URL}/devices/{camera.tend_device_id}",
-            _metadata_headers,
+            self._metadata_headers,
             bounded=True,
         )
         if payload.get("id") != camera.tend_device_id:
@@ -384,7 +394,7 @@ class MyQClient:
         self._request_cooldown.check(url)
         access_token = await self._auth.async_access_token()
         self._request_cooldown.check(url)
-        request_headers = (headers or _api_headers)(access_token)
+        request_headers = (headers or self._api_headers)(access_token)
         if on_request_start is not None:
             on_request_start(time())
         if allow_redirects is None:
@@ -413,6 +423,12 @@ class MyQClient:
             ):
                 _raise_api_error(response.status, body)
             return body
+
+    def _api_headers(self, access_token: str) -> dict[str, str]:
+        return _api_headers(access_token, user_agent=self._user_agent)
+
+    def _metadata_headers(self, access_token: str) -> dict[str, str]:
+        return {**self._api_headers(access_token), **_tend_headers(access_token)}
 
 
 def _raise_api_error(status: int, body: bytes) -> Never:
@@ -461,13 +477,13 @@ def _online(raw_state: object) -> bool | None:
     return online if isinstance(online, bool) else None
 
 
-def _api_headers(access_token: str) -> dict[str, str]:
+def _api_headers(access_token: str, *, user_agent: str = USER_AGENT) -> dict[str, str]:
     return {
         "Accept": "application/json",
         "App-Version": APP_VERSION,
         "Authorization": f"Bearer {access_token}",
         "BrandId": BRAND_ID,
-        "User-Agent": USER_AGENT,
+        "User-Agent": user_agent,
     }
 
 
@@ -478,7 +494,3 @@ def _tend_headers(access_token: str) -> dict[str, str]:
         "SeedonkLocale": TEND_LOCALE,
         "partnerId": TEND_PARTNER_ID,
     }
-
-
-def _metadata_headers(access_token: str) -> dict[str, str]:
-    return {**_api_headers(access_token), **_tend_headers(access_token)}
