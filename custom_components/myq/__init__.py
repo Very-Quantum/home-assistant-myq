@@ -103,7 +103,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyQConfigEntry) -> bool:
     entry.async_create_background_task(hass, settings.async_refresh(), "myq opener settings")
     if coordinator.data:
         push = MyQPushSubscription(
-            hass, entry.entry_id, session, client, coordinator.async_apply_door_push
+            hass,
+            entry.entry_id,
+            session,
+            client,
+            coordinator.async_apply_door_push,
+            on_state=coordinator.async_set_push_connected,
         )
         entry.async_create_background_task(hass, push.async_run(), "myq door notifications")
     return True

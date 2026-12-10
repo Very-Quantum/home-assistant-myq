@@ -58,11 +58,21 @@ class MyQPushSubscription:
         session: ClientSession,
         client: MyQClient,
         on_event: Callable[[DoorPushEvent], None],
+        on_state: Callable[[bool], None] | None = None,
     ) -> None:
         self._store = _store(hass, entry_id)
         self._session = session
         self._client = client
         self._on_event = on_event
+        self._on_state = on_state
+        self._connected = False
+
+    def _set_connected(self, connected: bool) -> None:
+        if self._connected == connected:
+            return
+        self._connected = connected
+        if self._on_state is not None:
+            self._on_state(connected)
 
     async def async_run(self) -> None:
         """Connect in the background and renew the same recipient periodically."""
@@ -115,14 +125,16 @@ class MyQPushSubscription:
                     )
                 registration["registered_at"] = time()
                 await self._store.async_save(registration)
+            self._set_connected(True)
             done, _pending = await asyncio.wait(
                 listener.tasks,
-                timeout=self._renew_in(registration),
+                timeout=max(1.0, self._renew_in(registration)),
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if done:
                 raise PushReceiverError("Google listener stopped")
         finally:
+            self._set_connected(False)
             await listener.stop()
             if listener.tasks:
                 await asyncio.gather(*listener.tasks, return_exceptions=True)

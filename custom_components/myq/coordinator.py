@@ -1,4 +1,5 @@
 import logging
+import random
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -19,6 +20,8 @@ from .const import (
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     MAX_UPDATE_RETRY_INTERVAL,
+    PUSH_CONNECTED_UPDATE_MAX_INTERVAL,
+    PUSH_CONNECTED_UPDATE_MIN_INTERVAL,
 )
 from .exceptions import MyQApiError, MyQAuthenticationError, MyQRateLimitError
 from .keypad_diagnostics import KeypadDiagnostics
@@ -61,6 +64,7 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
         self._inventory_requested_at: Mapping[str, float] = {}
         self._door_push_events: dict[str, DoorPushEvent] = {}
         self._push_available_doors: set[str] = set()
+        self._push_connected = False
 
         self.keypad_diagnostics = KeypadDiagnostics(
             hass,
@@ -115,6 +119,18 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
             and door.online is not False
             and (self.last_update_success or serial_number in self._push_available_doors)
         )
+
+    @callback
+    def async_set_push_connected(self, connected: bool) -> None:
+        """Relax background polling while push notifications are connected."""
+        if self._push_connected == connected:
+            return
+        self._push_connected = connected
+        self._update_command_interval()
+        if not self._pending_commands and not (
+            self.config_entry and self.config_entry.pref_disable_polling
+        ):
+            self._schedule_refresh()
 
     @callback
     def async_apply_door_push(self, event: DoorPushEvent) -> None:
@@ -236,8 +252,20 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
         }
         self._update_command_interval()
 
-    def _update_command_interval(self) -> None:
-        self.update_interval = min(
-            (command.interval for command in self._pending_commands.values()),
-            default=DEFAULT_UPDATE_INTERVAL,
+    def _idle_update_interval(self) -> timedelta:
+        if not self._push_connected:
+            return DEFAULT_UPDATE_INTERVAL
+        return timedelta(
+            seconds=random.randint(
+                int(PUSH_CONNECTED_UPDATE_MIN_INTERVAL.total_seconds()),
+                int(PUSH_CONNECTED_UPDATE_MAX_INTERVAL.total_seconds()),
+            )
         )
+
+    def _update_command_interval(self) -> None:
+        if self._pending_commands:
+            self.update_interval = min(
+                command.interval for command in self._pending_commands.values()
+            )
+        else:
+            self.update_interval = self._idle_update_interval()

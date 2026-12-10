@@ -31,8 +31,16 @@ async def test_subscription_reuses_registration_on_reload(hass: HomeAssistant) -
         listener.async_wait_connected = AsyncMock()
         return listener
 
+    states: list[bool] = []
+    connected = asyncio.Event()
+
+    def record_state(is_connected: bool) -> None:
+        states.append(is_connected)
+        if is_connected:
+            connected.set()
+
     def subscription() -> MyQPushSubscription:
-        return MyQPushSubscription(hass, "entry", session, client, MagicMock())
+        return MyQPushSubscription(hass, "entry", session, client, MagicMock(), record_state)
 
     async def stop_task(task: asyncio.Task[None]) -> None:
         task.cancel()
@@ -65,16 +73,21 @@ async def test_subscription_reuses_registration_on_reload(hass: HomeAssistant) -
         try:
             async with asyncio.timeout(5):
                 await registration_ready.wait()
+                await connected.wait()
         finally:
             await stop_task(task)
+        assert states == [True, False]
 
         listener_started.clear()
+        connected.clear()
         task = asyncio.create_task(subscription().async_run())
         try:
             async with asyncio.timeout(5):
                 await listener_started.wait()
+                await connected.wait()
             create.assert_awaited_once_with(session)
             token.assert_awaited_once_with(session, IDENTITY)
             client.async_register_push.assert_awaited_once()
         finally:
             await stop_task(task)
+        assert states == [True, False, True, False]

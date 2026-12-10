@@ -44,6 +44,8 @@ APP_CHECK_DATA: Final = bytes.fromhex(
 )
 
 DEFAULT_UPDATE_INTERVAL: Final = timedelta(minutes=2)
+PUSH_CONNECTED_UPDATE_MIN_INTERVAL: Final = timedelta(minutes=15)
+PUSH_CONNECTED_UPDATE_MAX_INTERVAL: Final = timedelta(minutes=22)
 ACCOUNT_DISCOVERY_INTERVAL: Final = timedelta(minutes=15)
 RATE_LIMIT_RETRY_INTERVAL: Final = timedelta(minutes=1)
 MAX_UPDATE_RETRY_INTERVAL: Final = timedelta(minutes=15)

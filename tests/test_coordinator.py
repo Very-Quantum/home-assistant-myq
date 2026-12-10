@@ -19,6 +19,8 @@ from custom_components.myq.const import (
     COMMAND_UPDATE_MIN_DURATION,
     COMMAND_UPDATE_TIMEOUT,
     DEFAULT_UPDATE_INTERVAL,
+    PUSH_CONNECTED_UPDATE_MAX_INTERVAL,
+    PUSH_CONNECTED_UPDATE_MIN_INTERVAL,
 )
 from custom_components.myq.coordinator import MyQDataUpdateCoordinator
 from custom_components.myq.exceptions import MyQApiError, MyQAuthenticationError
@@ -82,6 +84,34 @@ async def test_external_push_updates_state_without_polling(
     assert coordinator.data["door-1"].door_state == "closed"
     assert coordinator.update_interval == DEFAULT_UPDATE_INTERVAL
     client.async_get_devices.assert_not_awaited()
+
+
+async def test_push_connection_relaxes_idle_polling_without_slowing_commands(
+    command_updates: tuple[MyQDataUpdateCoordinator, MagicMock],
+) -> None:
+    coordinator, _ = command_updates
+    coordinator.async_set_push_connected(True)
+    assert coordinator.update_interval is not None
+    assert (
+        PUSH_CONNECTED_UPDATE_MIN_INTERVAL
+        <= coordinator.update_interval
+        <= PUSH_CONNECTED_UPDATE_MAX_INTERVAL
+    )
+
+    with patch("custom_components.myq.coordinator.monotonic", return_value=0) as clock:
+        coordinator.async_schedule_command_updates("door-1", "open")
+        assert coordinator.update_interval == COMMAND_UPDATE_INITIAL_INTERVAL
+        clock.return_value = COMMAND_UPDATE_TIMEOUT.total_seconds()
+        await coordinator.async_refresh()
+    assert coordinator.update_interval is not None
+    assert (
+        PUSH_CONNECTED_UPDATE_MIN_INTERVAL
+        <= coordinator.update_interval
+        <= PUSH_CONNECTED_UPDATE_MAX_INTERVAL
+    )
+
+    coordinator.async_set_push_connected(False)
+    assert coordinator.update_interval == DEFAULT_UPDATE_INTERVAL
 
 
 @pytest.mark.parametrize(
