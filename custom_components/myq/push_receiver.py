@@ -1,6 +1,5 @@
 """Receive garage door notifications addressed to this installation."""
 
-import re
 from asyncio import Event
 from base64 import urlsafe_b64encode
 from collections.abc import Callable, Mapping
@@ -41,11 +40,12 @@ _DOOR_STATES: Final[dict[str, DoorState]] = {
     "door_stop": "stopped",
     "door_stopped": "stopped",
 }
-_TEXT_STATE_PATTERNS: Final[tuple[tuple[re.Pattern[str], DoorState], ...]] = (
-    (re.compile(r"\bopen(?:ed)?\b"), "open"),
-    (re.compile(r"\bclosed\b"), "closed"),
-    (re.compile(r"\bstopped\b"), "stopped"),
-)
+_DOOR_POSITION_MESSAGES: Final[dict[str, DoorState]] = {
+    "garage door open": "open",
+    "garage door opened": "open",
+    "garage door closed": "closed",
+    "garage door stopped": "stopped",
+}
 
 
 class ReceiverIdentity(TypedDict):
@@ -74,6 +74,18 @@ def _normalize_door_state(value: str | None) -> DoorState | None:
     return _DOOR_STATES.get(value.strip().lower().replace(" ", "").replace("-", "_"))
 
 
+def _consolidated_door_state(payload: Mapping[str, str]) -> DoorState | None:
+    if device_event := payload.get("device_event", "").strip():
+        return _normalize_door_state(device_event)
+
+    positions: set[DoorState] = set()
+    for field in ("title", "alert"):
+        text = payload.get(field, "").strip().lower().rstrip(".!")
+        if state := _DOOR_POSITION_MESSAGES.get(text):
+            positions.add(state)
+    return positions.pop() if len(positions) == 1 else None
+
+
 def _parse_door_push_event(payload: Mapping[str, str], sent_at: float) -> DoorPushEvent | None:
     candidates = tuple(
         dict.fromkeys(
@@ -84,20 +96,13 @@ def _parse_door_push_event(payload: Mapping[str, str], sent_at: float) -> DoorPu
     )
     if not candidates:
         return None
-    msg_type = payload.get("type")
-    sub_type = payload.get("subType")
-    notif_type = payload.get("notificationType")
-    state: DoorState | None = None
-    if (msg_type, sub_type) == ("device", "deviceaction"):
-        state = _normalize_door_state(notif_type)
-    if state is None and (msg_type == "consolidated_event" or notif_type == "ConsolidatedEvent"):
-        state = _normalize_door_state(payload.get("device_event"))
-        if state is None:
-            text = f"{payload.get('title', '')} {payload.get('alert', '')}".lower()
-            state = next(
-                (matched for pattern, matched in _TEXT_STATE_PATTERNS if pattern.search(text)),
-                None,
-            )
+    match payload.get("type"), payload.get("subType"), payload.get("notificationType", ""):
+        case ("consolidated_event", _, _) | (_, _, "ConsolidatedEvent"):
+            state = _consolidated_door_state(payload)
+        case ("device", "deviceaction", notification_type):
+            state = _normalize_door_state(notification_type)
+        case _:
+            return None
     if state is None:
         return None
     return DoorPushEvent(candidates[0], payload.get("accountId"), state, sent_at, candidates)
