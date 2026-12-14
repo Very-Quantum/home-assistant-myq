@@ -80,8 +80,93 @@ async def test_external_push_updates_state_without_polling(
     assert coordinator.data["door-1"].door_state == "open"
     coordinator.async_apply_door_push(DoorPushEvent("door-1", "account-1", "closed", 3))
     assert coordinator.data["door-1"].door_state == "closed"
+    coordinator.async_apply_door_push(
+        DoorPushEvent("camera-1", "account-1", "open", 4, ("camera-1", "door-1"))
+    )
+    assert coordinator.data["door-1"].door_state == "open"
     assert coordinator.update_interval == DEFAULT_UPDATE_INTERVAL
     client.async_get_devices.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("second_account", "event_account", "expected_open"),
+    [
+        ("account-2", "account-2", {"door-2"}),
+        ("account-1", "account-1", set()),
+        ("account-2", None, set()),
+    ],
+)
+async def test_push_requires_a_single_matching_door(
+    command_updates: tuple[MyQDataUpdateCoordinator, MagicMock],
+    second_account: str,
+    event_account: str | None,
+    expected_open: set[str],
+) -> None:
+    coordinator, client = command_updates
+    coordinator.data["door-2"] = replace(DOOR, account_id=second_account, serial_number="door-2")
+    coordinator.async_apply_door_push(
+        DoorPushEvent("door-1", event_account, "open", 2, ("door-1", "door-2"))
+    )
+
+    assert {serial for serial, door in coordinator.data.items() if door.is_open} == expected_open
+    client.async_get_devices.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("second_account", "expected_state"),
+    [("account-1", "closed"), ("account-2", "open")],
+)
+async def test_poll_rechecks_push_candidates_after_discovery(
+    command_updates: tuple[MyQDataUpdateCoordinator, MagicMock],
+    second_account: str,
+    expected_state: str,
+) -> None:
+    coordinator, client = command_updates
+    second_door = replace(DOOR, serial_number="door-2", account_id=second_account)
+    published: list[str | None] = []
+    unsubscribe = coordinator.async_add_listener(
+        lambda: published.append(coordinator.data["door-1"].door_state)
+    )
+
+    async def discover_doors() -> MyQDevices:
+        coordinator.async_apply_door_push(
+            DoorPushEvent("door-1", "account-1", "open", 102, ("door-1", "door-2"))
+        )
+        return MyQDevices((DOOR, second_door), requested_at_by_account={"account-1": 101})
+
+    client.async_get_devices.side_effect = discover_doors
+    await coordinator.async_refresh()
+    unsubscribe()
+
+    assert published == [expected_state]
+    assert coordinator.data["door-1"].door_state == expected_state
+    assert coordinator.data["door-2"].door_state == "closed"
+    client.async_get_devices.assert_awaited_once()
+
+
+async def test_failed_poll_keeps_the_latest_keypad_push(
+    command_updates: tuple[MyQDataUpdateCoordinator, MagicMock],
+) -> None:
+    coordinator, client = command_updates
+    candidates = ("keypad-1", "door-1")
+
+    async def fail_after_push() -> MyQDevices:
+        coordinator.async_apply_door_push(
+            DoorPushEvent("keypad-1", "account-1", "open", 102, candidates)
+        )
+        raise ClientConnectionError
+
+    client.async_get_devices.side_effect = fail_after_push
+    await coordinator.async_refresh()
+
+    assert not coordinator.last_update_success
+    assert coordinator.door_position_available("door-1")
+    assert coordinator.data["door-1"].door_state == "open"
+    coordinator.async_apply_door_push(
+        DoorPushEvent("keypad-1", "account-1", "closed", 103, candidates)
+    )
+    assert coordinator.data["door-1"].door_state == "closed"
+    client.async_get_devices.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

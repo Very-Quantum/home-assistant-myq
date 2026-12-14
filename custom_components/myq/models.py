@@ -84,6 +84,7 @@ class GarageDoor:
     service_cycle_count: int | None = None
     last_device_activation_source: str | None = None
     camera: MyQCamera | None = None
+    is_gate: bool = False
 
     @property
     def is_closed(self) -> bool | None:

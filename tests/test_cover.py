@@ -1,14 +1,71 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, call
+import json
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from aiohttp import ClientConnectionError
+from homeassistant.components.cover import CoverDeviceClass
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.myq.const import DOMAIN
 from custom_components.myq.cover import MyQGarageDoor
 from custom_components.myq.exceptions import MyQApiError, MyQAuthenticationError
 from custom_components.myq.models import GarageDoor
+
+from .http import FakeResponse, FakeSession
+from .test_init import _entry
+
+
+@pytest.mark.parametrize(
+    ("device_type", "device_class", "translation_key"),
+    [
+        ("Gate", CoverDeviceClass.GATE, "gate"),
+        ("garagedooropener", CoverDeviceClass.GARAGE, "garage_door"),
+        (None, CoverDeviceClass.GARAGE, "garage_door"),
+    ],
+)
+async def test_cover_uses_reported_opener_type(
+    hass: HomeAssistant,
+    device_type: str | None,
+    device_class: CoverDeviceClass,
+    translation_key: str,
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    existing = registry.async_get_or_create(
+        "cover", DOMAIN, "opener-1", config_entry=entry, translation_key="garage_door"
+    )
+    item = {
+        "device_family": "garagedoor",
+        "serial_number": "opener-1",
+        "name": "Side gate",
+        "state": {"door_state": "closed", "online": True},
+    }
+    if device_type is not None:
+        item["device_type"] = device_type
+    session = FakeSession(
+        request_responses=[
+            FakeResponse("", body='{"accounts":[{"id":"account-1"}]}'),
+            FakeResponse("", body=json.dumps({"items": [item]})),
+        ]
+    )
+    with (
+        patch("custom_components.myq.async_get_clientsession", return_value=session),
+        patch("custom_components.myq.MyQClient.async_read_opener_setting", return_value=None),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(existing.entity_id)
+    assert state is not None and state.state == "closed"
+    assert state.attributes["device_class"] == device_class
+    entity = registry.async_get(existing.entity_id)
+    assert entity is not None and entity.translation_key == translation_key
+    assert entity.unique_id == "opener-1"
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.parametrize(

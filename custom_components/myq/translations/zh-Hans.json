@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "大门"
+      },
       "garage_door": {
         "name": "车库门"
       }

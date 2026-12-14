@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Tor"
+      },
       "garage_door": {
         "name": "Garagentor"
       }

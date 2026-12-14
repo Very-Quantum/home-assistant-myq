@@ -14,10 +14,38 @@ from firebase_messaging.fcmregister import FcmRegister
 from firebase_messaging.proto.mcs_pb2 import DataMessageStanza, LoginResponse
 from google.protobuf.message import DecodeError, Message
 
+type DoorState = Literal["open", "closed", "stopped"]
+
 PUSH_SENDER_ID: Final = "251499575148"
 _CHROME_VERSION: Final = "158.0.8127.36"
 _REQUEST_TIMEOUT: Final = ClientTimeout(total=15)
 _APP_ID_ALPHABET: Final = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
+_DOOR_STATES: Final[dict[str, DoorState]] = {
+    "open": "open",
+    "opened": "open",
+    "dooropen": "open",
+    "dooropened": "open",
+    "door_open": "open",
+    "door_opened": "open",
+    "close": "closed",
+    "closed": "closed",
+    "doorclose": "closed",
+    "doorclosed": "closed",
+    "door_close": "closed",
+    "door_closed": "closed",
+    "stop": "stopped",
+    "stopped": "stopped",
+    "doorstop": "stopped",
+    "doorstopped": "stopped",
+    "door_stop": "stopped",
+    "door_stopped": "stopped",
+}
+_DOOR_POSITION_MESSAGES: Final[dict[str, DoorState]] = {
+    "garage door open": "open",
+    "garage door opened": "open",
+    "garage door closed": "closed",
+    "garage door stopped": "stopped",
+}
 
 
 class ReceiverIdentity(TypedDict):
@@ -35,8 +63,49 @@ class DoorPushEvent:
 
     serial_number: str
     account_id: str | None
-    state: Literal["open", "closed", "stopped"]
+    state: DoorState
     sent_at: float
+    candidate_serials: tuple[str, ...] = ()
+
+
+def _normalize_door_state(value: str | None) -> DoorState | None:
+    if not value:
+        return None
+    return _DOOR_STATES.get(value.strip().lower().replace(" ", "").replace("-", "_"))
+
+
+def _consolidated_door_state(payload: Mapping[str, str]) -> DoorState | None:
+    if device_event := payload.get("device_event", "").strip():
+        return _normalize_door_state(device_event)
+
+    positions: set[DoorState] = set()
+    for field in ("title", "alert"):
+        text = payload.get(field, "").strip().lower().rstrip(".!")
+        if state := _DOOR_POSITION_MESSAGES.get(text):
+            positions.add(state)
+    return positions.pop() if len(positions) == 1 else None
+
+
+def _parse_door_push_event(payload: Mapping[str, str], sent_at: float) -> DoorPushEvent | None:
+    candidates = tuple(
+        dict.fromkeys(
+            serial
+            for key in ("serial_number", "associated_serial_number", "MyQDeviceId")
+            if (serial := payload.get(key))
+        )
+    )
+    if not candidates:
+        return None
+    match payload.get("type"), payload.get("subType"), payload.get("notificationType", ""):
+        case ("consolidated_event", _, _) | (_, _, "ConsolidatedEvent"):
+            state = _consolidated_door_state(payload)
+        case ("device", "deviceaction", notification_type):
+            state = _normalize_door_state(notification_type)
+        case _:
+            return None
+    if state is None:
+        return None
+    return DoorPushEvent(candidates[0], payload.get("accountId"), state, sent_at, candidates)
 
 
 class PushReceiverError(Exception):
@@ -159,18 +228,5 @@ class MyQPushReceiver(FcmPushClient):
         if sender != PUSH_SENDER_ID or msg.category != self._app_id or msg.sent <= 0:
             return
         payload = {item.key: item.value for item in msg.app_data}
-        if (payload.get("type"), payload.get("subType")) != ("device", "deviceaction"):
-            return
-        if not (serial := payload.get("serial_number")):
-            return
-        state: Literal["open", "closed", "stopped"]
-        match payload.get("notificationType"):
-            case "Open":
-                state = "open"
-            case "Closed":
-                state = "closed"
-            case "Stopped":
-                state = "stopped"
-            case _:
-                return
-        self._on_event(DoorPushEvent(serial, payload.get("accountId"), state, msg.sent / 1000))
+        if event := _parse_door_push_event(payload, msg.sent / 1000):
+            self._on_event(event)

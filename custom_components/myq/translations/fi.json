@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Portti"
+      },
       "garage_door": {
         "name": "Autotallin ovi"
       }

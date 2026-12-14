@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Portão"
+      },
       "garage_door": {
         "name": "Portão da garagem"
       }
