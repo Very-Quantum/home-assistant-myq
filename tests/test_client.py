@@ -117,7 +117,12 @@ async def test_client_attaches_cameras_to_garage_doors() -> None:
     doors = (await client.async_get_devices()).doors
 
     assert [(door.serial_number, door.camera) for door in doors] == [
-        ("door-1", MyQCamera("TC-0005-10000001", False, "Integrated camera")),
+        (
+            "door-1",
+            MyQCamera(
+                "TC-0005-10000001", False, "Integrated camera", account_ids=frozenset({"account-1"})
+            ),
+        ),
         ("door-2", MyQCamera("TC-0005-10000002", None)),
         ("door-3", None),
     ]
@@ -255,7 +260,15 @@ async def test_discovery_returns_named_cameras_without_garage_doors() -> None:
     devices = await client.async_get_devices()
 
     assert devices.doors == ()
-    assert devices.cameras == (MyQCamera("TC-0007-20000001", True, "vkp-camera", "Front entrance"),)
+    assert devices.cameras == (
+        MyQCamera(
+            "TC-0007-20000001",
+            True,
+            "vkp-camera",
+            "Front entrance",
+            account_ids=frozenset({"account-1", "account-2"}),
+        ),
+    )
     assert devices.standalone_cameras == devices.cameras
     assert len(session.calls) == 3
 
