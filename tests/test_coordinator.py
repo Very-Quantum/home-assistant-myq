@@ -89,6 +89,30 @@ async def test_external_push_updates_state_without_polling(
 
 
 @pytest.mark.parametrize(
+    ("second_account", "event_account", "expected_open"),
+    [
+        ("account-2", "account-2", {"door-2"}),
+        ("account-1", "account-1", set()),
+        ("account-2", None, set()),
+    ],
+)
+async def test_push_requires_a_single_matching_door(
+    command_updates: tuple[MyQDataUpdateCoordinator, MagicMock],
+    second_account: str,
+    event_account: str | None,
+    expected_open: set[str],
+) -> None:
+    coordinator, client = command_updates
+    coordinator.data["door-2"] = replace(DOOR, account_id=second_account, serial_number="door-2")
+    coordinator.async_apply_door_push(
+        DoorPushEvent("door-1", event_account, "open", 2, ("door-1", "door-2"))
+    )
+
+    assert {serial for serial, door in coordinator.data.items() if door.is_open} == expected_open
+    client.async_get_devices.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
     ("during_account_discovery", "expected_state"), [(True, "closed"), (False, "open")]
 )
 async def test_poll_orders_push_against_the_device_request(

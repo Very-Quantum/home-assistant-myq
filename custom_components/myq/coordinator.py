@@ -120,14 +120,18 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
     def async_apply_door_push(self, event: DoorPushEvent) -> None:
         """Apply a recent notification without issuing or rescheduling a cloud request."""
         candidates = event.candidate_serials or (event.serial_number,)
-        serial = next((candidate for candidate in candidates if candidate in self.data), None)
-        if serial is None:
+        matches = {
+            serial
+            for serial in candidates
+            if (door := self.data.get(serial)) is not None
+            and (not event.account_id or door.account_id == event.account_id)
+        }
+        if len(matches) != 1:
             return
+        serial = matches.pop()
         door = self.data[serial]
-        if (
-            door.online is False
-            or (event.account_id and event.account_id != door.account_id)
-            or event.sent_at < self._inventory_requested_at.get(door.account_id, 0.0)
+        if door.online is False or event.sent_at < self._inventory_requested_at.get(
+            door.account_id, 0.0
         ):
             return
         previous = self._door_push_events.get(serial)
