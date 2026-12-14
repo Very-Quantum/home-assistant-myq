@@ -19,8 +19,8 @@ from .exceptions import MyQError, MyQRateLimitError
 from .models import OAuthTokens
 from .oauth import MyQAuth
 from .push_receiver import (
-    DoorPushEvent,
     MyQPushReceiver,
+    PushEvent,
     PushReceiverError,
     ReceiverIdentity,
     async_create_identity,
@@ -57,7 +57,7 @@ class MyQPushSubscription:
         entry_id: str,
         session: ClientSession,
         client: MyQClient,
-        on_event: Callable[[DoorPushEvent], None],
+        on_event: Callable[[PushEvent], None],
     ) -> None:
         self._store = _store(hass, entry_id)
         self._session = session

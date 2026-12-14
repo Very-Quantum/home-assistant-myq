@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,8 +7,10 @@ from google.protobuf.message import DecodeError
 
 from custom_components.myq.push_receiver import (
     PUSH_SENDER_ID,
+    CallPushEvent,
     DoorPushEvent,
     MyQPushReceiver,
+    PushEvent,
     PushReceiverError,
     ReceiverIdentity,
     async_create_identity,
@@ -33,7 +36,7 @@ IDENTITY = ReceiverIdentity(
 
 
 def test_push_receiver_routes_only_its_own_garage_events() -> None:
-    received: list[DoorPushEvent] = []
+    received: list[PushEvent] = []
     receiver = MyQPushReceiver(IDENTITY, received.append)
     message = DataMessageStanza(category=IDENTITY["app_id"], sent=1796150000000)
     fields = {
@@ -66,8 +69,77 @@ def _make_message(fields: dict[str, str], sent: int = 1796150000000) -> DataMess
     return message
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"type": "call_received", "callEventId": "call-1", "eventId": "notification-1"},
+        {"notificationType": "VoIPCallReceived", "eventId": "call-1"},
+    ],
+)
+def test_call_uses_the_camera_serial_and_never_moves_the_door(fields: dict[str, str]) -> None:
+    received: list[PushEvent] = []
+    receiver = MyQPushReceiver(IDENTITY, received.append)
+    message = _make_message(
+        {
+            "serial_number": "keypad-1",
+            "associated_serial_number": "door-1",
+            "accountId": "account-1",
+            "notificationType": "ConsolidatedEvent",
+            "title": "Garage Door Opened",
+            **fields,
+        }
+    )
+    receiver._handle_data_message(message)
+    assert received == [
+        CallPushEvent(
+            "keypad-1", "account-1", 1796150000, fields.get("callEventId"), fields.get("eventId")
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"type": "call_received", "associated_serial_number": "door-1"},
+        {"type": "camera_motion_detected", "serial_number": "keypad-1"},
+        {
+            "type": "consolidated_event",
+            "device_event": "MotionDetected",
+            "serial_number": "keypad-1",
+        },
+        {"type": "device", "serial_number": "keypad-1", "alert": "Call button pressed"},
+    ],
+)
+def test_call_requires_an_explicit_incoming_call_and_source(fields: dict[str, str]) -> None:
+    received: list[PushEvent] = []
+    receiver = MyQPushReceiver(IDENTITY, received.append)
+    receiver._handle_data_message(_make_message({**fields, "callEventId": "call-1"}))
+    assert not received
+
+
+def test_ignored_consolidated_push_logs_only_event_labels(caplog: pytest.LogCaptureFixture) -> None:
+    receiver = MyQPushReceiver(IDENTITY, MagicMock())
+    message = _make_message(
+        {
+            "type": "consolidated_event",
+            "notificationType": "ConsolidatedEvent",
+            "device_event": "Unrecognized",
+            "serial_number": "private-serial",
+            "accountId": "private-account",
+            "callEventId": "private-call",
+            "title": "private-title",
+            "alert": "private-notification",
+        }
+    )
+    with caplog.at_level(logging.DEBUG, logger="custom_components.myq.push_receiver"):
+        receiver._handle_data_message(message)
+    assert "device_event='Unrecognized'" in caplog.text
+    assert "call ID present=True" in caplog.text
+    assert "private-" not in caplog.text
+
+
 def test_push_receiver_parses_consolidated_and_hybrid_door_events() -> None:
-    received: list[DoorPushEvent] = []
+    received: list[PushEvent] = []
     receiver = MyQPushReceiver(IDENTITY, received.append)
 
     receiver._handle_data_message(
@@ -135,7 +207,7 @@ def test_push_receiver_parses_consolidated_and_hybrid_door_events() -> None:
 def test_consolidated_push_requires_an_unambiguous_position(
     event: str | None, title: str, alert: str, expected: str | None
 ) -> None:
-    received: list[DoorPushEvent] = []
+    received: list[PushEvent] = []
     receiver = MyQPushReceiver(IDENTITY, received.append)
     fields = {
         "type": "consolidated_event",
@@ -148,7 +220,10 @@ def test_consolidated_push_requires_an_unambiguous_position(
 
     receiver._handle_data_message(_make_message(fields))
 
-    assert [push.state for push in received] == ([] if expected is None else [expected])
+    assert len(received) == (0 if expected is None else 1)
+    if expected is not None:
+        assert isinstance(received[0], DoorPushEvent)
+        assert received[0].state == expected
 
 
 @pytest.mark.parametrize(
@@ -161,8 +236,10 @@ def test_consolidated_push_requires_an_unambiguous_position(
     ],
 )
 def test_push_preserves_structured_position_events(fields: dict[str, str], expected: str) -> None:
-    received: list[DoorPushEvent] = []
+    received: list[PushEvent] = []
     receiver = MyQPushReceiver(IDENTITY, received.append)
     receiver._handle_data_message(_make_message({**fields, "serial_number": "door-1"}))
 
-    assert [push.state for push in received] == [expected]
+    assert len(received) == 1
+    assert isinstance(received[0], DoorPushEvent)
+    assert received[0].state == expected

@@ -14,10 +14,10 @@ def auto_enable_custom_integrations(
 
 
 @pytest.fixture(autouse=True)
-def mock_push_subscription() -> Generator[None]:
+def mock_push_subscription() -> Generator[MagicMock]:
     with patch("custom_components.myq.MyQPushSubscription", autospec=True) as push:
         push.return_value.async_run.return_value = None
-        yield
+        yield push
 
 
 @pytest.fixture

@@ -8,7 +8,9 @@ from typing import Literal, assert_never
 from aiohttp import ClientError
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.signal_type import SignalType
 
 from .client import MyQClient
 from .const import (
@@ -22,8 +24,8 @@ from .const import (
 )
 from .exceptions import MyQApiError, MyQAuthenticationError, MyQRateLimitError
 from .keypad_diagnostics import KeypadDiagnostics
-from .models import GarageDoor, MyQCamera, MyQLight
-from .push_receiver import DoorPushEvent
+from .models import GarageDoor, KeypadDevice, MyQCamera, MyQLight
+from .push_receiver import CallPushEvent, DoorPushEvent, PushEvent
 from .runtime import MyQConfigEntry, MyQCoordinatorData
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +68,7 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
         )
         self.client = client
         self.cameras: dict[str, MyQCamera] = {}
+        self.keypad_devices: dict[str, KeypadDevice] = {}
         self.lights: dict[str, MyQLight] = {}
         self._pending_commands: dict[str, _PendingCommand] = {}
         self._failure_retry_interval = DEFAULT_UPDATE_INTERVAL
@@ -86,6 +89,21 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
     def keypads(self) -> tuple[MyQCamera, ...]:
         """Return independently discovered Video Keypads."""
         return tuple(camera for camera in self.cameras.values() if camera.is_video_keypad)
+
+    def call_signal(self, serial: str) -> SignalType[CallPushEvent]:
+        """Address a call to one keypad in this config entry."""
+        return SignalType(f"{self.name}_{serial}_call")
+
+    @callback
+    def async_apply_push(self, event: PushEvent) -> None:
+        """Route position updates and incoming calls independently."""
+        if isinstance(event, DoorPushEvent):
+            self.async_apply_door_push(event)
+            return
+        keypad = self.keypad_devices.get(event.serial_number)
+        if keypad is None or (event.account_id and event.account_id not in keypad.account_ids):
+            return
+        async_dispatcher_send(self.hass, self.call_signal(event.serial_number), event)
 
     async def async_shutdown(self) -> None:
         """Release keypad diagnostics and scheduled device updates."""
@@ -197,6 +215,7 @@ class MyQDataUpdateCoordinator(DataUpdateCoordinator[MyQCoordinatorData]):
             self._pushes_during_poll = None
         self._failure_retry_interval = DEFAULT_UPDATE_INTERVAL
         self.cameras = {camera.serial_number: camera for camera in devices.standalone_cameras}
+        self.keypad_devices = devices.keypad_devices
         self.lights = {light.serial_number: light for light in devices.lights}
         data = {door.serial_number: door for door in devices.doors}
         self._inventory_requested_at = devices.requested_at_by_account
