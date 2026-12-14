@@ -23,6 +23,16 @@ If playback fails, look for `TC camera live video unavailable` in the Home
 Assistant logs. Standalone camera playback and recovery after a network
 interruption still require device validation.
 
+## Video Keypad doorbell
+
+Enable call notifications for the Video Keypad in the myQ app. In Home
+Assistant, look for **Doorbell** on the same device as the keypad camera.
+Use its `ring` event to trigger an automation when a visitor presses the call
+button.
+
+This feature is experimental. It relies on incoming call notifications.
+Receiving a call does not wake the camera or refresh the preview.
+
 ## Video Keypad previews and battery
 
 The Video Keypad saves a frame locally during live viewing. Its dashboard
