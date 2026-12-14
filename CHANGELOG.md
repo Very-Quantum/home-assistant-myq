@@ -2,6 +2,16 @@
 
 <!-- version list -->
 
+## v0.2.25 (2026-12-14)
+
+Improve garage door push updates and detect gate openers
+
+- Handle consolidated push notifications for garage door openers paired with a Video Keypad.
+- Prevent incorrect door state updates from unrelated notifications and ambiguous device matches.
+- Automatically identify gate openers and display them as gates in Home Assistant.
+- Add localized gate names in all supported languages.
+
+
 ## v0.2.24 (2026-12-02)
 
 Add push updates for garage doors
