@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Brama"
+      },
       "garage_door": {
         "name": "Brama garażowa"
       }

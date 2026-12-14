@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Brána"
+      },
       "garage_door": {
         "name": "Garážová vrata"
       }

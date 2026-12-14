@@ -116,6 +116,9 @@
       }
     },
     "cover": {
+      "gate": {
+        "name": "Cancello"
+      },
       "garage_door": {
         "name": "Porta del garage"
       }

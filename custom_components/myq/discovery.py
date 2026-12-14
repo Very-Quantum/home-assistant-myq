@@ -14,6 +14,7 @@ def parse_garage_door(
     serial_number = item.get("serial_number")
     name = item.get("name")
     model = item.get("device_model")
+    device_type = item.get("device_type")
     raw_state = item.get("state")
     if not isinstance(serial_number, str):
         raise MyQApiError("MyQ returned a garage door without a serial number")
@@ -40,6 +41,7 @@ def parse_garage_door(
         serial_number=serial_number,
         name=name if isinstance(name, str) else serial_number,
         device_model=model if isinstance(model, str) else None,
+        is_gate=isinstance(device_type, str) and device_type.lower() == "gate",
         door_state=door_state if isinstance(door_state, str) else None,
         online=online if isinstance(online, bool) else None,
         battery_backup_state=(
