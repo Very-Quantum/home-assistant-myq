@@ -2,6 +2,16 @@
 
 <!-- version list -->
 
+## v0.2.26 (2026-12-14)
+
+Add Video Keypad doorbell events
+
+- Expose the Video Keypad call button as a doorbell event for Home Assistant automations.
+- Receive calls through myQ push notifications without waking the camera or polling for events.
+- Match calls to the correct keypad across shared accounts and ignore duplicate or stale notifications.
+- Document how to enable call notifications and use the ring event.
+
+
 ## v0.2.25 (2026-12-14)
 
 Improve garage door push updates and detect gate openers
