@@ -1,5 +1,6 @@
-"""Receive garage door notifications addressed to this installation."""
+"""Receive myQ notifications addressed to this installation."""
 
+import logging
 from asyncio import Event
 from base64 import urlsafe_b64encode
 from collections.abc import Callable, Mapping
@@ -16,6 +17,7 @@ from google.protobuf.message import DecodeError, Message
 
 type DoorState = Literal["open", "closed", "stopped"]
 
+_LOGGER = logging.getLogger(__name__)
 PUSH_SENDER_ID: Final = "251499575148"
 _CHROME_VERSION: Final = "158.0.8127.36"
 _REQUEST_TIMEOUT: Final = ClientTimeout(total=15)
@@ -68,6 +70,20 @@ class DoorPushEvent:
     candidate_serials: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class CallPushEvent:
+    """An incoming video call from a specific camera."""
+
+    serial_number: str
+    account_id: str | None
+    sent_at: float
+    call_id: str | None
+    event_id: str | None = None
+
+
+type PushEvent = DoorPushEvent | CallPushEvent
+
+
 def _normalize_door_state(value: str | None) -> DoorState | None:
     if not value:
         return None
@@ -86,7 +102,21 @@ def _consolidated_door_state(payload: Mapping[str, str]) -> DoorState | None:
     return positions.pop() if len(positions) == 1 else None
 
 
-def _parse_door_push_event(payload: Mapping[str, str], sent_at: float) -> DoorPushEvent | None:
+def _parse_push_event(payload: Mapping[str, str], sent_at: float) -> PushEvent | None:
+    if (
+        payload.get("type") == "call_received"
+        or payload.get("notificationType") == "VoIPCallReceived"
+    ):
+        if not (serial := payload.get("serial_number")):
+            return None
+        return CallPushEvent(
+            serial,
+            payload.get("accountId"),
+            sent_at,
+            call_id=payload.get("callEventId"),
+            event_id=payload.get("eventId"),
+        )
+
     candidates = tuple(
         dict.fromkeys(
             serial
@@ -99,6 +129,15 @@ def _parse_door_push_event(payload: Mapping[str, str], sent_at: float) -> DoorPu
     match payload.get("type"), payload.get("subType"), payload.get("notificationType", ""):
         case ("consolidated_event", _, _) | (_, _, "ConsolidatedEvent"):
             state = _consolidated_door_state(payload)
+            if state is None:
+                _LOGGER.debug(
+                    "Ignored consolidated myQ notification: type=%.64r, notificationType=%.64r, "
+                    "device_event=%.64r, call ID present=%s",
+                    payload.get("type"),
+                    payload.get("notificationType"),
+                    payload.get("device_event"),
+                    bool(payload.get("callEventId")),
+                )
         case ("device", "deviceaction", notification_type):
             state = _normalize_door_state(notification_type)
         case _:
@@ -186,9 +225,7 @@ async def _async_instance_request(
 class MyQPushReceiver(FcmPushClient):
     """Handle data messages on the existing Google connection and ACK path."""
 
-    def __init__(
-        self, identity: ReceiverIdentity, on_event: Callable[[DoorPushEvent], None]
-    ) -> None:
+    def __init__(self, identity: ReceiverIdentity, on_event: Callable[[PushEvent], None]) -> None:
         super().__init__(
             self._unused_message_callback,
             _config(),
@@ -228,5 +265,5 @@ class MyQPushReceiver(FcmPushClient):
         if sender != PUSH_SENDER_ID or msg.category != self._app_id or msg.sent <= 0:
             return
         payload = {item.key: item.value for item in msg.app_data}
-        if event := _parse_door_push_event(payload, msg.sent / 1000):
+        if event := _parse_push_event(payload, msg.sent / 1000):
             self._on_event(event)

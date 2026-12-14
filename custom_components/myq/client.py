@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from time import monotonic, time
 from typing import Literal, Never, cast
 from urllib.parse import quote
@@ -127,7 +128,12 @@ class MyQClient:
         groups = await asyncio.gather(
             *(self._async_get_account_devices(account) for account in accounts)
         )
-        cameras = {camera.serial_number: camera for group in groups for camera in group.cameras}
+        cameras: dict[str, MyQCamera] = {}
+        for group in groups:
+            for camera in group.cameras:
+                if previous := cameras.get(camera.serial_number):
+                    camera = replace(camera, account_ids=previous.account_ids | camera.account_ids)
+                cameras[camera.serial_number] = camera
         return MyQDevices(
             doors=tuple(door for group in groups for door in group.doors),
             cameras=tuple(cameras.values()),
@@ -294,6 +300,7 @@ class MyQClient:
                             model if isinstance(model, str) else None,
                             name if isinstance(name, str) else None,
                             device_type,
+                            account_ids=frozenset({account.account_id}),
                         )
         return MyQDevices(
             doors=tuple(

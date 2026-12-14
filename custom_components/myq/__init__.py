@@ -32,6 +32,7 @@ PLATFORMS: tuple[Platform, ...] = (
     Platform.BUTTON,
     Platform.CAMERA,
     Platform.COVER,
+    Platform.EVENT,
     Platform.LIGHT,
     Platform.NUMBER,
     Platform.SENSOR,
@@ -84,14 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyQConfigEntry) -> bool:
         ) from error
 
     serials = set(entry.data.get("preview_serials", ()))
-    serials.update(
-        camera.serial_number for camera in coordinator.cameras.values() if camera.is_video_keypad
-    )
-    serials.update(
-        door.camera.serial_number
-        for door in coordinator.data.values()
-        if door.camera and door.camera.is_video_keypad
-    )
+    serials.update(coordinator.keypad_devices)
     if serials != set(entry.data.get("preview_serials", ())):
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, "preview_serials": sorted(serials)}
@@ -101,11 +95,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyQConfigEntry) -> bool:
     entry.runtime_data = MyQRuntimeData(client=client, coordinator=coordinator, settings=settings)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(hass, settings.async_refresh(), "myq opener settings")
-    if coordinator.data:
+    if coordinator.data or coordinator.keypad_devices:
         push = MyQPushSubscription(
-            hass, entry.entry_id, session, client, coordinator.async_apply_door_push
+            hass, entry.entry_id, session, client, coordinator.async_apply_push
         )
-        entry.async_create_background_task(hass, push.async_run(), "myq door notifications")
+        entry.async_create_background_task(hass, push.async_run(), "myq notifications")
     return True
 
 

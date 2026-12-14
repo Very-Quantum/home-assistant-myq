@@ -41,6 +41,7 @@ class MyQCamera:
     device_model: str | None = None
     name: str | None = None
     device_type: str | None = None
+    account_ids: frozenset[str] = frozenset()
 
     @property
     def is_worklight(self) -> bool:
@@ -142,6 +143,14 @@ class MyQLight:
 
 
 @dataclass(frozen=True, slots=True)
+class KeypadDevice:
+    """The Home Assistant host and myQ accounts of a Video Keypad."""
+
+    host: MyQCamera | GarageDoor
+    account_ids: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
 class MyQDevices:
     """One discovery result containing supported devices from all accounts."""
 
@@ -155,3 +164,21 @@ class MyQDevices:
         """Return cameras that are not already represented by a door."""
         attached = {door.camera.serial_number for door in self.doors if door.camera is not None}
         return tuple(camera for camera in self.cameras if camera.serial_number not in attached)
+
+    @property
+    def keypad_devices(self) -> dict[str, KeypadDevice]:
+        """Keep shared camera accounts when a keypad is hosted on an opener."""
+        devices = {
+            camera.serial_number: KeypadDevice(camera, camera.account_ids)
+            for camera in self.cameras
+            if camera.is_video_keypad
+        }
+        for door in self.doors:
+            camera = door.camera
+            if camera is None or not camera.is_video_keypad:
+                continue
+            accounts = camera.account_ids | {door.account_id}
+            if existing := devices.get(camera.serial_number):
+                accounts |= existing.account_ids
+            devices[camera.serial_number] = KeypadDevice(door, accounts)
+        return devices
